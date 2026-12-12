@@ -226,7 +226,9 @@ def evaluate(db: Db, req: dict, row: dict, trace: dict) -> dict:
     for r in recs:
         if r.get("ad_variant_id") and not db.q("select 1 from ads where ad_id=?", r["ad_variant_id"]):
             rs.append(f"recommendation names unknown ad {r['ad_variant_id']}")
-        times = [seconds(t) for t in re.findall(r"\b\d{1,2}:\d{2}(?:\.\d+)?", r.get("reference", ""))]
+        # Frames are stamped MM:SS.s, so only that form is a video timestamp. A looser pattern also catches
+        # clock times shown on screen ("11:10-11:15" pickup slots, "10:01 AM" in a chat bubble).
+        times = [seconds(t) for t in re.findall(r"\b\d{2}:\d{2}\.\d\b", r.get("reference", ""))]
         shown = next((s["creatives_shown"] for s in trace["steps"] if s["step"] == "retrieve"), [])
         win = next((x["window_ms"] for x in shown if x["ad_id"] == r.get("ad_variant_id") and x["window_ms"]), None)
         if win and any(not win[0] / 1000 - 0.6 <= t <= win[1] / 1000 + 0.6 for t in times):
