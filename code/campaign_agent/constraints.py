@@ -4,7 +4,8 @@ from __future__ import annotations
 import datetime as dt
 import re
 
-ID = re.compile(r"\b(?:ad-limit|ab-test|video-segment|[a-z]+(?:-[a-z]+)*)_\d+\b")
+# Case-insensitive: "Ad_123" at the start of a sentence is still an ID, not the number 123.
+ID = re.compile(r"\b(?:ad-limit|ab-test|video-segment|[a-z]+(?:-[a-z]+)*)_\d+\b", re.I)
 
 
 def norm(s: str) -> str:
