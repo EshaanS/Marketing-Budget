@@ -176,16 +176,20 @@ def _lower_ids(text: str, d: dict) -> str:
     return constraints.ID.sub(lambda m: m.group(0).lower() if m.group(0).lower() in known else m.group(0), text)
 
 
+def _lower_all(lines: list[str], d: dict) -> list[str]:
+    return [_lower_ids(x, d) for x in lines]
+
+
 def assemble(req: dict, d: dict, cands: list[dict], plan: dict, tests: list[dict], t: dict) -> dict:
     comps = []
     slot = next((x for x in tests if x["recommended"]), tests[0] if tests else None)
     for c in t["comparisons"]:
         row = {"status": c["status"], "comparison_id": c["comparison_id"] or None, "arms": c["arms"],
-               "varied": c["varied"], "held_fixed": c["held_fixed"]}
+               "varied": _lower_all(c["varied"], d), "held_fixed": _lower_all(c["held_fixed"], d)}
         if c["status"] == "analyzed":
-            row["finding"] = c["finding"]
+            row["finding"] = _lower_ids(c["finding"], d)
         else:
-            row["decision_rule"] = c["decision_rule"]
+            row["decision_rule"] = _lower_ids(c["decision_rule"], d)
             if slot:  # cost and timing always come from code
                 row |= {k: v for k, v in slot.items() if k not in ("name", "recommended", "feasible", "shortfall_usd")}
                 slot = None
@@ -197,7 +201,7 @@ def assemble(req: dict, d: dict, cands: list[dict], plan: dict, tests: list[dict
         "creative_recommendations_json": [{"ad_variant_id": r["ad_variant_id"] or None} | {k: v for k, v in r.items() if v}
                                           for r in t["creative_recommendations"]],
         "comparisons_json": comps,
-        "evidence_refs_json": evidence(req, cands, t["evidence_notes"]),
+        "evidence_refs_json": evidence(req, cands, [n | {"detail": _lower_ids(n["detail"], d)} for n in t["evidence_notes"]]),
     }
     out = {"case_id": req["case_id"], "unallocated_budget_usd": _num(plan["unallocated_usd"]),
            "rationale": _lower_ids(re.sub(r"\s+", " ", t["rationale"]).strip(), d)}
