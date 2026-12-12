@@ -155,20 +155,21 @@ def run_case(req: dict, read_effort: str = "medium", write_effort: str = "low") 
     read_sys = (PROMPTS / "read.md").read_text(encoding="utf-8")
 
     def read(blocks, label):
-        raw, u = llm.call(read_sys, blocks, schemas.READ, read_effort)
+        wire, u = llm.call(read_sys, blocks, schemas.READ, read_effort)
         usage.append({"call": label, **u})
+        raw = schemas.expand(wire)
         cons, errs = constraints.validate(req, d, raw)
         cands = core.candidates(req)
         plan = core.allocate(req, cands, cons)
         errs += verify.reading_gaps(plan, cands, cons)
         trace["steps"].append({"step": label, "output": raw, "rejected_or_missing": errs})
-        return raw, cons, cands, plan, errs
+        return wire, raw, cons, cands, plan, errs
 
-    raw, cons, cands, plan, errs = read(content, "read")
+    wire, raw, cons, cands, plan, errs = read(content, "read")
     if errs:
-        raw, cons, cands, plan, errs = read(content + [{"type": "text", "text": (
+        wire, raw, cons, cands, plan, errs = read(content + [{"type": "text", "text": (
             "A previous reading was checked by code and had these problems. Read the sources again and return the full corrected "
-            "result. Drop a constraint if the text does not support it.\nPrevious reading:\n" + _dump(raw)
+            "result. Drop a constraint if the text does not support it.\nPrevious reading:\n" + _dump(wire)
             + "\nProblems:\n- " + "\n- ".join(errs))}], "read_retry")
 
     # 2. Decide: code only.
