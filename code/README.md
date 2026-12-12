@@ -1,47 +1,82 @@
 # Campaign budget agent
 
-Recommends which ads to fund, where, and how much, for each request in `dataset/marketing_requests.csv`.
+For each request in `dataset/marketing_requests.csv`, the agent decides which ads to fund, in which placement, and for how much, and writes one row of `output.csv`. It gathers the case's records up to `as_of`, has a model read the request, the limit notes, and the creatives into typed constraints, and then splits the budget in code. A second model call explains the fixed plan, interprets any completed comparison, and proposes a test or creative change where the request asks for one. Code checks both model outputs against the records before the row is written.
 
-## Run it
+## Reproduce
 
-Python 3.11 or later. Put this folder at `code/` in the challenge repository, next to `dataset/`.
+Python 3.11 or later (developed and tested on 3.14.5). Put this folder at `code/` in the challenge repository, next to `dataset/`. Commands run from the repository root.
 
 ```bash
 python -m venv .venv
-.venv/Scripts/python -m pip install -r code/requirements.txt   # macOS/Linux: .venv/bin/python
+.venv/Scripts/python -m pip install -r code/requirements.txt     # macOS/Linux: .venv/bin/python
 ```
 
-Set `ANTHROPIC_API_KEY` in your environment, or put `ANTHROPIC_API_KEY=...` in a `.env` file at the repository root (a variable set in the environment wins). Then:
+Configuration is two environment variables. Set them in the environment or in a `.env` file at the repository root; the environment wins.
+
+```text
+# required for model calls
+ANTHROPIC_API_KEY=...
+# optional; this is the default and the model used for the submitted run
+CAMPAIGN_MODEL=claude-sonnet-5-5
+```
+
+One command reproduces `output.csv`:
 
 ```bash
-.venv/Scripts/python code/main.py               # writes output.csv and evaluation/traces/
-.venv/Scripts/python code/evaluation/main.py    # writes evaluation/evaluation.md and usage_report.md
-.venv/Scripts/python code/evaluation/audit.py   # writes evaluation/audit.md, no model calls
-.venv/Scripts/python code/tests/check_samples.py  # allocator check on the 37 samples, no model calls
+.venv/Scripts/python code/main.py                 # writes output.csv and code/evaluation/traces/
 ```
 
-If a run stops, rerun the same command. Finished model calls are kept in `code/.cache` and are not billed again.
+The checks need no model calls and no key:
 
-## How it decides
+```bash
+.venv/Scripts/python code/evaluation/main.py      # writes evaluation/evaluation.md and evaluation/usage_report.md
+.venv/Scripts/python code/evaluation/audit.py     # writes evaluation/audit.md
+.venv/Scripts/python code/tests/check_samples.py  # allocator against the 37 published samples
+```
+
+A fresh run of all 500 requests took 11.5 minutes at the default 8 workers and costs about $16. `--cases case_36,case_43` runs a subset and `--workers N` changes concurrency. If a run stops, rerun the same command; finished model calls are not billed again.
+
+## Why allocation is in code
+
+The model never sets a dollar amount. A budget split has to add up exactly, respect every cap, and come out the same way twice, and arithmetic in code does all three and can be rebuilt by a checker. The model is used where the input is prose or pictures: reading what a request or a signed note allows, and writing the explanation.
 
 1. **Retrieve** (`data.py`, `dossier.py`). Pulls the brief, scopes, limits, deliveries, reports, comparisons, and video segments for the case. Anything published after `as_of` is dropped.
-2. **Read** (`prompts/read.md`, first model call). The model reads the request, the limit notes, and the creatives, and returns typed constraints: placement clearances, shared caps, contribution terms, minimum outcomes, whole-block bookings, test prices. Videos are shown as timestamped frames from the window that played in that delivery.
-3. **Validate** (`constraints.py`). Each constraint must quote the request or the limit note now in force, and its numbers must appear in the quote. Dollar amounts nobody explained, unresolved ties, and missing clearances trigger one re-read.
-4. **Allocate** (`core.py`, no model). Drops every ad that fails a hard check, ranks the rest by outcomes per dollar (or net contribution per dollar), and gives each the smallest of budget left, scope cap left, ad limit, and shared cap left. Whole blocks and fixed packages are solved by enumeration.
-5. **Write** (`prompts/write.md`, second model call). The model explains the fixed plan, interprets completed comparisons, and designs the next test.
-6. **Verify** (`verify.py`). Every number in the text must exist in the supplied facts, every citation must resolve, and every completed comparison must be covered. Failures trigger one rewrite.
+2. **Read** (`prompts/read.md`, model call 1). Returns typed constraints: placement clearances, shared caps, contribution terms, minimum outcomes, whole-block bookings, test prices. Videos are shown as timestamped frames from the window that played.
+3. **Validate** (`constraints.py`). Each constraint must quote the request or the limit note in force, and its numbers must appear in the quote. A failure triggers one re-read.
+4. **Allocate** (`core.py`, no model). Drops every ad that fails a hard check, ranks the rest on the client's objective (outcomes per dollar, or net contribution per dollar), and gives each the smallest of budget left, scope cap left, ad limit, and shared cap left. Whole blocks and fixed packages are solved by enumeration.
+5. **Write** (`prompts/write.md`, model call 2). Explains the plan, interprets completed comparisons, proposes tests and creative changes.
+6. **Verify** (`verify.py`). Every number in the text must be in the supplied facts, every cited ID must exist in the case, and every completed comparison must be covered. A failure triggers one rewrite. Code then assembles the row, so allocations, metrics, test cost and timing, and the evidence list for the decision never come from the model.
 
-The model never sets a dollar amount. The allocation rule came from the 37 samples and matches all of them exactly.
+The allocation rule was derived from the 37 published samples and reproduces all 37 allocations exactly.
 
 ## How comparisons are used
 
-Code computes each arm from its assigned deliveries. The model gets those figures with the assignment notes and decides what the result can support: a single element gets credit only when it was the only change and the assignment was clean. Test cost, sample, and result date come from `feasibility.py`.
+- **Figures come from code.** For each completed comparison published by `as_of`, code computes every arm from its assigned deliveries: spend, qualifying outcomes, cost per outcome, secondary rate, whether each delivery ran in an eligible scope, and the change between arms.
+- **The model judges what the result supports,** using those figures and the assignment notes. One element gets credit only if it was the only change and the assignment was clean. Several changes credit the whole ad. A broken assignment, overlapping subjects, or an arm that ran partly outside the approved scope means the lift is not credited and the arms are not pooled.
+- **A comparison does not move money by itself.** The split ranks each ad on its own settled results in eligible scopes. The comparison decides what can be claimed about why an ad won, and what to test next.
+- **Proposed tests are priced in code** (`feasibility.py`). When the request or a signed note gives test prices or a result date, code computes the cost, the balance left after the rollout, whether it fits, the sample per arm, and the result date against the deadline.
 
-## How the evaluator works
+The submitted run has 96 analyzed comparisons and 179 proposed tests.
 
-`evaluation/main.py` rebuilds metrics, caps, and the hard rules from the databases and the request text without using the agent's metric or allocation code. It gives one verdict per case under evidence, reasoning, and decision. It confirms that a creative clearance was made and followed. It cannot confirm the model read the picture correctly.
+## How the output is checked
 
-`evaluation/audit.py` is a second, record-level pass over the finished CSV with no model calls. It resolves every cited ID to a record and checks its case, scope eligibility, and date against `as_of`. It matches every dollar figure, rate, and count in the rationale, findings, and test proposals against record values, values it recomputes from the records, and the code-computed cells, within 0.01, and lists what matches nothing. A built-in control shifts each number and reports how often the shifted value still matches, which is the chance that a wrong figure would pass. It also checks test proposals for cost, timing, and fit to the balance, checks that each creative recommendation names its source, and tabulates statuses. Results are in `evaluation/audit.md`.
+Two scripts check the finished CSV. Neither imports the agent's metric or allocation code, and neither calls a model.
+
+`evaluation/main.py` gives each case a verdict with reasons, in `evaluation/evaluation.md`. It derives rates, costs, caps, and the hard rules again with SQL and text patterns, so a misread constraint shows up as a disagreement.
+
+- **Evidence.** Every cited ID resolves to a record, was published by `as_of`, belongs to the case, and the reports that decided the funding are cited.
+- **Reasoning.** Metric values match the records. Every completed comparison is analyzed with the recorded arms. Proposed tests have arms, variables, and a decision rule, and their cost and timing arithmetic is right. Forecast rows carry status `projected`. Video timestamps fall inside the footage that played.
+- **Decision.** Funded ads are in eligible scopes with settled outcomes and pass the secondary limit. Ad limits, scope caps, shared caps, whole blocks, and placement clearances hold. Allocations plus the unallocated amount equal the budget. No unblocked ad with room was left unfunded, and no better ad was skipped.
+
+Result: 499 PASS, 1 REVIEW, 0 FAIL. REVIEW means the plan is inside its limits but the agent's own verifier left a note open.
+
+`evaluation/audit.py` is a record-level pass over every ID and number, in `evaluation/audit.md`.
+
+- **Citations.** 5,310 evidence entries and 3,876 IDs in structured fields: none missing, outside the case, or dated after `as_of`. 193 evidence entries point to records in a scope the case marks not eligible, and 191 of them say so.
+- **Numbers.** 5,277 dollar figures, rates, and counts in rationales, findings, and test proposals. 5,260 match a record value, a value recomputed from the records, or a code-written cell within 0.01. 17 match only weakly and none match nothing.
+- **Control.** Each number is also shifted and matched again. A shifted figure still passes in 6.8% of dollar amounts, 12.5% of rates, and 15.4% of counts, which is the chance a wrong figure would slip through.
+- **Tests.** Prices are given in 20 cases and all 20 proposals state the cost; 8 do not fit the balance and say so. A result date is given in 6 and all 6 state the timing.
+- **Recommendations and statuses.** All 206 creative recommendations cite a source that is in the evidence list. All 40 forecast rows are `projected`, and the forecast is recomputed from the records.
 
 ## Changes made after the audit
 
@@ -57,6 +92,21 @@ The audit found three gaps. Each is fixed in code, and `output.csv` was regenera
 
 The evaluator fails a row that breaks either of the last two rules, and `audit.py` counts all three.
 
-## Cost and repeatability
+## Nondeterminism and the cache
 
-One model, `claude-sonnet-5-5`, two calls per case plus a retry where a check fails. Measured cost is in `evaluation/usage_report.md`. Allocation is deterministic once the constraints are read. The reading and the wording can vary between fresh runs. Video audio is not used.
+- **Deterministic:** retrieval, validation, allocation, test pricing, row assembly, the evaluator, and the audit. Given the same model outputs, the CSV is byte-identical; this was confirmed from a clean clone.
+- **Not deterministic:** the two model calls. A fresh run can read a constraint differently and will word rationales, findings, and proposals differently. Allocations change only if a constraint is read differently.
+- **Cache:** every model response is stored in `code/.cache`, keyed by a hash of the full request, so a rerun on the same machine is free and repeats the submitted CSV exactly. The cache is excluded from `code.zip` as the packaging rules require, so a run from the archive is a fresh, billed run. The model outputs behind the submitted CSV are in `evaluation/traces/`, one file per case.
+
+## Cost
+
+The run that produced the submitted CSV made 1,063 calls to `claude-sonnet-5-5` and cost $15.99, or $0.032 per request: 500 reads, 36 read retries, 500 writes, 27 write retries. Tokens are in `evaluation/usage_report.md`. Development spend outside that run was about $0.85 (a 10-case pilot, probes, two superseded retries, and a 10-image re-read).
+
+## Known limits
+
+- **case_459 is REVIEW.** The agent's verifier rejected a clearance for ad_25 because it quoted ad_24's limit note. The allocation does not depend on it: ad_24 is the cheapest ad in the only eligible scope and takes the full $110 cap.
+- **On-image reading rests on the model.** Placement clearances and 118 quoted strings in creative recommendations come from the model's reading of images and video frames. No record holds that text, so the checks confirm that a reading was made and followed, not that it is right. A blind re-read of 10 of the 118 with a fresh model call matched all 10.
+- **One known misread.** In case_315 a recommendation quotes a caption as 'Being along'; the frame reads "Being a long". The allocation is unaffected.
+- **Wording rules are proxies.** The next-test rules and several evaluator checks match request phrasing with text patterns. A request phrased differently would not trigger them.
+- **Two forms have no sample to confirm them:** the `projected` status with `historical_value`, and the test proposals for next-test requests. Both follow the wording of the field guide and the request.
+- **Video audio is not used,** and video is sampled as six to eight frames, so text shown briefly between frames can be missed.
