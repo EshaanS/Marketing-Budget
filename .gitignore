@@ -21,3 +21,6 @@ __pycache__/
 # Run output: LLM response cache and per-case agent traces
 /code/.cache/
 /code/evaluation/traces/
+
+# Pilot runs: output, traces, and reports for small trial batches
+/pilot/
