@@ -16,6 +16,7 @@ Set `ANTHROPIC_API_KEY` in your environment, or put `ANTHROPIC_API_KEY=...` in a
 ```bash
 .venv/Scripts/python code/main.py               # writes output.csv and evaluation/traces/
 .venv/Scripts/python code/evaluation/main.py    # writes evaluation/evaluation.md and usage_report.md
+.venv/Scripts/python code/evaluation/audit.py   # writes evaluation/audit.md, no model calls
 .venv/Scripts/python code/tests/check_samples.py  # allocator check on the 37 samples, no model calls
 ```
 
@@ -39,6 +40,8 @@ Code computes each arm from its assigned deliveries. The model gets those figure
 ## How the evaluator works
 
 `evaluation/main.py` rebuilds metrics, caps, and the hard rules from the databases and the request text without using the agent's metric or allocation code. It gives one verdict per case under evidence, reasoning, and decision. It confirms that a creative clearance was made and followed. It cannot confirm the model read the picture correctly.
+
+`evaluation/audit.py` is a second, record-level pass over the finished CSV with no model calls. It resolves every cited ID to a record and checks its case, scope eligibility, and date against `as_of`. It matches every dollar figure, rate, and count in the rationale, findings, and test proposals against record values, values it recomputes from the records, and the code-computed cells, within 0.01, and lists what matches nothing. A built-in control shifts each number and reports how often the shifted value still matches, which is the chance that a wrong figure would pass. It also checks test proposals for cost, timing, and fit to the balance, checks that each creative recommendation names its source, and tabulates statuses. Results are in `evaluation/audit.md`.
 
 ## Cost and repeatability
 
