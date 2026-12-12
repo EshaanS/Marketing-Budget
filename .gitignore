@@ -1,0 +1,23 @@
+# Secrets and local environment
+.env
+.venv/
+
+# Python bytecode
+__pycache__/
+*.pyc
+
+# Development transcript and staged traces (AGENTS.md: keep out of version control)
+/log.txt
+/chat_transcript.md
+/chat_transcript.zip
+/agent-trace/
+/agent-trace.zip
+
+# Generated submission files
+/output.csv
+/code.zip
+/submission-stage/
+
+# Run output: LLM response cache and per-case agent traces
+/code/.cache/
+/code/evaluation/traces/
