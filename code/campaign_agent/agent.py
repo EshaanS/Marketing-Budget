@@ -188,6 +188,7 @@ def run_case(req: dict, read_effort: str = "medium", write_effort: str = "low") 
 
     def write(text_in, label):
         out, u = llm.call(write_sys, [{"type": "text", "text": text_in}], schemas.WRITE, write_effort)
+        out.pop("status", None)  # closing constant from the schema, not content
         usage.append({"call": label, **u})
         issues = verify.check_text(req, d, facts, body, out)
         trace["steps"].append({"step": label, "output": out, "issues": issues})

@@ -49,6 +49,10 @@ def check_text(req: dict, d: dict, facts: dict, body: str, t: dict) -> list[str]
         out.append("rationale is empty")
     if len(t["rationale"]) > 600:
         out.append("rationale is over 600 characters; tighten it to under 450")
+    rat = t["rationale"].strip()
+    if rat and (re.search(r"[{}]|</?[a-zA-Z][^>]*>", rat) or rat.count("(") != rat.count(")")
+                or not re.search(r"[.!?][\"'”’)]?$", rat)):
+        out.append("rationale has stray characters or does not end as a complete sentence; return clean prose only")
     tests, seen = {c["comparison_id"]: c for c in facts["comparisons_computed"]}, set()
     proposed = [c for c in t["comparisons"] if c["status"] == "proposed"]
     for c in t["comparisons"]:

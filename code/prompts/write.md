@@ -20,4 +20,4 @@ Your reader is an account lead with one minute. Write plain, short sentences. Sa
 
 **evidence_notes.** Only the records code has not already cited (it cites the request, scopes, limits, and the outcome and secondary reports). Use these for ads, comparisons, video segments, reference extracts, and peer records you relied on. One short factual line each. Use only IDs that appear in the input.
 
-Leave unused string fields as "". Write percentages and dollars the way a person would, such as 8.33% and $4.21.
+Leave unused string fields as "". Every text field is plain prose that ends with its last sentence: no markup, braces, or trailing notes. `status` is always `complete`. Write percentages and dollars the way a person would, such as 8.33% and $4.21.

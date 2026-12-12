@@ -63,4 +63,7 @@ WRITE = obj(
                         held_fixed=arr(S), finding=S, decision_rule=S)),
     evidence_notes=arr(obj(source_id=S, detail=S)),
     rationale=S,
+    # A fixed closing field. When free text is the last value in the JSON, the model often leaves stray
+    # characters at its end ("}", "</br>"); with a constant after it, the text closes cleanly.
+    status=enum("complete"),
 )

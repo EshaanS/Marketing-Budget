@@ -231,6 +231,9 @@ def evaluate(db: Db, req: dict, row: dict, trace: dict) -> dict:
         win = next((x["window_ms"] for x in shown if x["ad_id"] == r.get("ad_variant_id") and x["window_ms"]), None)
         if win and any(not win[0] / 1000 - 0.6 <= t <= win[1] / 1000 + 0.6 for t in times):
             rs.append(f"{r['ad_variant_id']} timestamp {r['reference']} is outside the footage that played")
+    rat = row["rationale"].strip()
+    if re.search(r"[{}]|</?[a-zA-Z][^>]*>", rat) or rat.count("(") != rat.count(")") or not re.search(r"[.!?][\"'”’)]?$", rat):
+        rs.append("rationale has stray characters or an incomplete ending")
     open_issues = trace.get("open_issues", [])
     verdict = "FAIL" if ev or dc or rs else "REVIEW" if open_issues else "PASS"
     funded = ", ".join(f"{a['ad_variant_id']}/{a['scope']['scope_id']} ${a['allocation_usd']:g}" for a in alloc) or "nothing"
