@@ -169,6 +169,13 @@ def evidence(req: dict, cands: list[dict], notes: list[dict]) -> list[dict]:
     return refs + [n for n in notes if n["source_id"] not in have]
 
 
+def _lower_ids(text: str, d: dict) -> str:
+    """Record IDs are lowercase. The model sometimes capitalizes one that opens a sentence ("Ad_64 also meets...");
+    put any token that is one of this case's IDs back in its exact form."""
+    known = set(constraints.ID.findall(json.dumps(d, default=str)))
+    return constraints.ID.sub(lambda m: m.group(0).lower() if m.group(0).lower() in known else m.group(0), text)
+
+
 def assemble(req: dict, d: dict, cands: list[dict], plan: dict, tests: list[dict], t: dict) -> dict:
     comps = []
     slot = next((x for x in tests if x["recommended"]), tests[0] if tests else None)
@@ -193,7 +200,7 @@ def assemble(req: dict, d: dict, cands: list[dict], plan: dict, tests: list[dict
         "evidence_refs_json": evidence(req, cands, t["evidence_notes"]),
     }
     out = {"case_id": req["case_id"], "unallocated_budget_usd": _num(plan["unallocated_usd"]),
-           "rationale": re.sub(r"\s+", " ", t["rationale"]).strip()}
+           "rationale": _lower_ids(re.sub(r"\s+", " ", t["rationale"]).strip(), d)}
     return out | {k: json.dumps(v, ensure_ascii=False, separators=(",", ":")) for k, v in cells.items()}
 
 
