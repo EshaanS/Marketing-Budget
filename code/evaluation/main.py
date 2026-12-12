@@ -197,8 +197,18 @@ def evaluate(db: Db, req: dict, row: dict, trace: dict) -> dict:
             rs.append(f"{x['ad_variant_id']} limit check is wrong")
         if x["qualifying_outcomes"] != p["n"]:
             rs.append(f"{x['ad_variant_id']} outcome count does not match the records")
-        if pri["name"] == "cost_per_outcome" and p["n"] and abs(pri["value"] - p["spend"] / p["n"]) > 0.006:
+        if pri["name"] == "cost_per_outcome" and pri["status"] != "projected" and p["n"] and abs(pri["value"] - p["spend"] / p["n"]) > 0.006:
             rs.append(f"{x['ad_variant_id']} cost per outcome does not match the records")
+        if pri["status"] == "projected":  # a forecast: it must name its forecast, and keep the settled figure beside it
+            forecast = x.get("projected_net_value_usd") if pri["name"] == "net_value" else x.get("projected_outcomes")
+            if "historical_value" not in pri:
+                rs.append(f"{x['ad_variant_id']} reports a forecast without the historical value")
+            elif pri["name"] == "max_confirmed_outcomes" and pri["historical_value"] != p["n"]:
+                rs.append(f"{x['ad_variant_id']} historical outcome count does not match the records")
+            if pri["name"] in ("net_value", "max_confirmed_outcomes") and pri["value"] != forecast:
+                rs.append(f"{x['ad_variant_id']} projected primary value does not match its forecast field")
+        elif any(k.startswith("projected_") for k in x):
+            rs.append(f"{x['ad_variant_id']} carries a forecast but its primary status is {pri['status']}, not projected")
     done = {r["comparison_id"] for s in scopes for r in db.q(
         "select distinct comparison_id from ab_tests join delivery_report using(delivery_id) where scope_id=? and reported_on<=?", s, as_of)}
     told = {c["comparison_id"] for c in comps if c["status"] == "analyzed"}
@@ -210,6 +220,8 @@ def evaluate(db: Db, req: dict, row: dict, trace: dict) -> dict:
     if re.search(r"A/B test of|recommend a test|propose (a|one) (test|follow-up)|design a (test|comparison)|A/B design|follow-up test", q, re.I) \
             and not re.search(r"only if", q) and not proposed:
         rs.append("the request asks for a test and none is proposed")
+    if re.search(r"\bnext test\b|\btest next\b|\brevis\w* the comparison\b", q, re.I) and not proposed:
+        rs.append("the request asks about the next test or how to revise the comparison and no test is proposed")
     for c in proposed:
         if len(c["arms"]) < 2 or not c["varied"] or not c["held_fixed"] or not c.get("decision_rule"):
             rs.append("a proposed test is missing arms, variables, or a decision rule")

@@ -25,6 +25,7 @@ def reading_gaps(plan: dict, cands: list[dict], cons: dict) -> list[str]:
     return out
 
 
+_NEXT_TEST = re.compile(r"\bnext test\b|\btest next\b|\brevis\w* the comparison\b", re.I)
 _TIME = re.compile(r"\b\d{1,2}:\d{2}(?:\.\d+)?")
 _DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{1,2}(?:, \d{4})?\b")
 
@@ -80,6 +81,10 @@ def check_text(req: dict, d: dict, facts: dict, body: str, t: dict) -> list[str]
             out.append(f"the condition for a follow-up test on {x['ad_id']} is not met, so do not propose one")
     if facts["tests_computed"] and not proposed:
         out.append("the request prices a test, so describe the proposed comparison")
+    if _NEXT_TEST.search(req["question"]) and not proposed:
+        out.append("the request asks about the next test or how to revise the comparison, so add one comparison with status "
+                   "proposed: one change, both arms named, what is held fixed, and a decision rule. If today's result already "
+                   "answers the question, keep that answer and propose the test that would confirm it or settle what is still open")
     known = {a["ad_id"] for a in d["ads"]}
     for r in t["creative_recommendations"]:
         if r["ad_variant_id"] and r["ad_variant_id"] not in known:
@@ -125,9 +130,17 @@ def metric_row(req: dict, c: dict) -> dict:
     if "bounds" in s:
         row["secondary"] |= s["bounds"] | {"worst_case_meets_limit": s["worst_case_passes"]}
     if "projection" in c:
-        row["projected_outcomes"] = c["projection"]["projected_outcomes"]
-        if c["projection"]["projected_net_usd"] is not None:
-            row["projected_net_value_usd"] = c["projection"]["projected_net_usd"]
+        p = c["projection"]
+        row["projected_outcomes"] = p["projected_outcomes"]
+        if p["projected_net_usd"] is not None:
+            row["projected_net_value_usd"] = p["projected_net_usd"]
+        # The decision rests on the forecast for the block, so that is the primary value. The guide's status for
+        # a value that comes from a forecast is `projected`; the settled historical figure is kept next to it.
+        forecast = {"net_value": p["projected_net_usd"], "max_confirmed_outcomes": p["projected_outcomes"]}.get(
+            name, _r(p["usd"] / p["projected_outcomes"]) if p["projected_outcomes"] else None)
+        if forecast is not None:
+            row["primary"] = {"name": name, "value": forecast, "unit": unit, "status": "projected",
+                              "historical_value": value, "historical_status": status}
     if c["extra_checks"]:
         row["additional_checks"] = [{"name": x["metric"], "value": _r(x["rate"]), "unit": "percent", "status": x["status"],
                                      "operator": x["operator"], "limit": x["limit"], "meets_limit": x["meets_limit"]}
@@ -194,14 +207,21 @@ def assemble(req: dict, d: dict, cands: list[dict], plan: dict, tests: list[dict
                 row |= {k: v for k, v in slot.items() if k not in ("name", "recommended", "feasible", "shortfall_usd")}
                 slot = None
         comps.append(row)
+    recs = [{"ad_variant_id": r["ad_variant_id"] or None} | {k: v for k, v in r.items() if v} for r in t["creative_recommendations"]]
+    refs = evidence(req, cands, [n | {"detail": _lower_ids(n["detail"], d)} for n in t["evidence_notes"]])
+    cited, known = {r["source_id"] for r in refs}, set(constraints.ID.findall(json.dumps(d, default=str)))
+    for r in recs:  # the field guide: put the detail in `reference` and cite the source in the evidence list
+        src = r.get("source_id")
+        if src and src in known and src not in cited:
+            cited.add(src)
+            refs.append({"source_id": src, "detail": _lower_ids(r.get("reference") or r.get("element") or "Source of the creative recommendation.", d)})
     cells = {
         "allocations_json": [{"ad_variant_id": p["ad_id"], "scope": {"scope_id": p["scope_id"]}, "allocation_usd": _num(p["usd"])}
                              for p in plan["allocations"]],
         "decision_metrics_json": [metric_row(req, c) for c in cands if c["eligible"]],
-        "creative_recommendations_json": [{"ad_variant_id": r["ad_variant_id"] or None} | {k: v for k, v in r.items() if v}
-                                          for r in t["creative_recommendations"]],
+        "creative_recommendations_json": recs,
         "comparisons_json": comps,
-        "evidence_refs_json": evidence(req, cands, [n | {"detail": _lower_ids(n["detail"], d)} for n in t["evidence_notes"]]),
+        "evidence_refs_json": refs,
     }
     out = {"case_id": req["case_id"], "unallocated_budget_usd": _num(plan["unallocated_usd"]),
            "rationale": _lower_ids(re.sub(r"\s+", " ", t["rationale"]).strip(), d)}

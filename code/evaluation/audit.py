@@ -710,11 +710,21 @@ def audit_case(case: Case, row: dict) -> dict:
                                                      or (longest and t["seconds"] <= longest + 0.6)),
                             "reference": ref[:200]})
 
-    # 5. statuses
+    # 5. statuses; a forecast is recomputed from the records as floor(block price x outcomes / spend)
     for m in metrics:
-        res["status"].append({"ad": m["ad_variant_id"], "scope": m["scope"]["scope_id"], "primary": m["primary"].get("status"), "secondary": m["secondary"].get("status"),
-                              "primary_name": m["primary"].get("name"), "primary_value": m["primary"].get("value"),
-                              "forecast": {k: v for k, v in m.items() if k.startswith("projected")}})
+        ad, sid, pri = m["ad_variant_id"], m["scope"]["scope_id"], m["primary"]
+        fc = {k: v for k, v in m.items() if k.startswith("projected")}
+        check = None
+        if fc:
+            ds = [d for d in case.deliveries if d["ad_id"] == ad and d["scope_id"] == sid]
+            n, s = case._count(ds, req["success_event"]), sum(d["spend_usd"] for d in ds)
+            prices = {l["max_spend_usd"] for l in case.limits if l["ad_id"] == ad and l["scope_id"] == sid and l["max_spend_usd"]}
+            check = bool(n and s) and any(math.floor(p * n / s + 1e-9) == fc.get("projected_outcomes") for p in prices)
+        res["status"].append({"ad": ad, "scope": sid, "primary": pri.get("status"), "secondary": m["secondary"].get("status"),
+                              "primary_name": pri.get("name"), "primary_value": pri.get("value"), "forecast": fc, "forecast_recomputed": check,
+                              "historical": pri.get("historical_value"), "historical_status": pri.get("historical_status"),
+                              "value_is_forecast": bool(fc) and pri.get("value") == (fc.get("projected_net_value_usd") if pri.get("name") == "net_value"
+                                                                                     else fc.get("projected_outcomes"))})
     res["comparison_status"] = [c.get("status") for c in comps]
     return res
 
@@ -927,17 +937,28 @@ def report(results: dict, guide: str) -> tuple[str, dict]:
     S["status"] = {"primary": dict(kp), "secondary": dict(ks), "comparisons": dict(kc)}
     L += [f"Metric rows: {len(st)}. Primary status: {dict(kp)}. Secondary status: {dict(ks)}. Values outside the published list: "
           f"{sorted((set(kp) | set(ks)) - allowed) or 'none'}. Comparison status: {dict(kc)}.", ""]
-    fc = [(cid, s) for cid, s in st if s["forecast"]]
+    fc = [(cid, s) for cid, s in st if s["forecast"] or s["primary"] == "projected"]
     S["forecast"] = fc
-    L += [f"Forecast rows: {len(fc)} metric rows in {len({c for c, _ in fc})} cases carry a `projected_…` field. Their primary status: {dict(Counter(s['primary'] for _, s in fc))}.", ""]
-    flip = sorted({cid for cid, s in fc for cid2, s2 in fc if cid == cid2 and s is not s2 and isinstance(s["primary_value"], (int, float))
-                   and isinstance(s2["primary_value"], (int, float)) and (s["primary_value"] - s2["primary_value"])
-                   * (list(s["forecast"].values())[-1] - list(s2["forecast"].values())[-1]) < 0}, key=num_key)
+    n_cases = len({c for c, _ in fc})
+    k = Counter()
+    for _, s in fc:
+        k["projected"] += s["primary"] == "projected"
+        k["value is forecast"] += s["value_is_forecast"]
+        k["historical kept"] += s["historical"] is not None
+        k["recomputed"] += bool(s["forecast_recomputed"])
+    S["forecast_counts"] = dict(k) | {"rows": len(fc), "cases": n_cases}
+    L += [f"Forecast rows: {len(fc)} metric rows in {n_cases} cases carry a forecast. Primary status `projected`: {k['projected']}. "
+          f"`primary.value` equals the row's forecast field: {k['value is forecast']}. Historical value kept in `primary.historical_value`: {k['historical kept']}. "
+          f"`projected_outcomes` equals floor(block price x settled outcomes / spend) recomputed here from the records: {k['recomputed']}. "
+          f"Other statuses on these rows: {dict(Counter(s['primary'] for _, s in fc if s['primary'] != 'projected')) or 'none'}.", ""]
+    flip = sorted({cid for cid, s in fc for cid2, s2 in fc if cid == cid2 and s is not s2 and isinstance(s["historical"], (int, float))
+                   and isinstance(s2["historical"], (int, float)) and isinstance(s["primary_value"], (int, float)) and isinstance(s2["primary_value"], (int, float))
+                   and (s["historical"] - s2["historical"]) * (s["primary_value"] - s2["primary_value"]) < 0}, key=num_key)
     S["forecast_flip"] = flip
-    L += ["In these rows `primary.value` is the settled historical result and carries `confirmed`; the forecast sits in the added `projected_…` fields, which have no status. "
-          f"In {len(flip)} of the {len({c for c, _ in fc})} cases the forecast ranks the two ads in the opposite order to the historical value: {', '.join(flip) or 'none'}.", ""]
-    L += table(["Case", "Ad", "Primary metric", "Primary value (historical)", "Primary status", "Forecast fields"],
-               [(cid, s["ad"], s["primary_name"], s["primary_value"], s["primary"], json.dumps(s["forecast"])) for cid, s in fc]) + [""]
+    L += [f"In {len(flip)} of the {n_cases} cases the forecast ranks the two ads in the opposite order to the historical value, "
+          f"which is why the forecast is the value reported as primary: {', '.join(flip) or 'none'}.", ""]
+    L += table(["Case", "Ad", "Primary metric", "Primary value", "Primary status", "Historical value", "Historical status", "Forecast fields"],
+               [(cid, s["ad"], s["primary_name"], s["primary_value"], s["primary"], s["historical"], s["historical_status"], json.dumps(s["forecast"])) for cid, s in fc]) + [""]
     return "\n".join(L) + "\n", S
 
 
@@ -972,7 +993,7 @@ def main() -> int:
     print("test proposals:", S["tests_table"])
     print("creative recommendations:", S["recs"])
     print("statuses:", S["status"])
-    print("forecast cases where the forecast and the historical value rank the ads differently:", S["forecast_flip"])
+    print("forecast rows:", S["forecast_counts"], "ranked differently by history:", len(S["forecast_flip"]))
     return 0
 
 
