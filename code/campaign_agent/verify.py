@@ -26,6 +26,14 @@ def reading_gaps(plan: dict, cands: list[dict], cons: dict) -> list[str]:
 
 
 _NEXT_TEST = re.compile(r"\bnext test\b|\btest next\b|\brevis\w* the comparison\b", re.I)
+_IF_NOT_READY = re.compile(r"\brevis\w* the comparison\b[^.?!]*\bif the edit is not ready\b", re.I)
+_ASSIGNMENT = re.compile(r"\bnext test need\w* a different assignment\b", re.I)
+
+
+def _edit_ready(facts: dict) -> bool:
+    """The tested edit is ready when every arm of the completed comparison has settled results at the cutoff."""
+    rows = [x for c in facts["comparisons_computed"] for a in c["arms"] for x in a["deliveries"]]
+    return bool(rows) and all(x["primary_status"] == "confirmed" and x["secondary_status"] == "confirmed" for x in rows)
 _TIME = re.compile(r"\b\d{1,2}:\d{2}(?:\.\d+)?")
 _DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{1,2}(?:, \d{4})?\b")
 
@@ -81,7 +89,16 @@ def check_text(req: dict, d: dict, facts: dict, body: str, t: dict) -> list[str]
             out.append(f"the condition for a follow-up test on {x['ad_id']} is not met, so do not propose one")
     if facts["tests_computed"] and not proposed:
         out.append("the request prices a test, so describe the proposed comparison")
-    if _NEXT_TEST.search(req["question"]) and not proposed:
+    said = t["rationale"].lower()
+    if _ASSIGNMENT.search(req["question"]):
+        # The client asked a direct question about the next test: the rationale answers it and the test is laid out.
+        if not proposed or not ("assignment" in said and re.search(r"\btest", said)):
+            out.append("the request asks whether the next test needs a different assignment. Say in the rationale, in plain words, "
+                       "whether the next test needs a different assignment and why. Also add one comparison with status proposed "
+                       "for that next test: one change, both arms named, what is held fixed including how subjects are assigned, "
+                       "and a decision rule")
+    elif _NEXT_TEST.search(req["question"]) and not proposed and not (_IF_NOT_READY.search(req["question"]) and _edit_ready(facts)):
+        # "Revise the comparison ... if the edit is not ready" asks for a test only while a result is still unsettled.
         out.append("the request asks about the next test or how to revise the comparison, so add one comparison with status "
                    "proposed: one change, both arms named, what is held fixed, and a decision rule. If today's result already "
                    "answers the question, keep that answer and propose the test that would confirm it or settle what is still open")

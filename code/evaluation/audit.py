@@ -645,6 +645,14 @@ def audit_case(case: Case, row: dict) -> dict:
     if m:
         last = [case.latest("outcome_reports", d["delivery_id"], "event", req["success_event"]) for d in case.deliveries if d["ad_id"] == m[1]]
         T["zero_condition"] = any(r and r["count"] == 0 for r in last)
+    if re.search(r"\brevis\w* the comparison\b[^.?!]*\bif the edit is not ready\b", case.q, re.I):
+        rows = [d for v in case.arms.values() for d in v]
+        T["not_ready"] = not rows or any(
+            (o := case.latest("outcome_reports", d["delivery_id"], "event", req["success_event"])) is None or o["count"] is None
+            or (s := case.latest("secondary_reports", d["delivery_id"], "metric", req["secondary_metric"])) is None or s["numerator"] is None
+            for d in rows)
+    if re.search(r"\bnext test need\w* a different assignment\b", case.q, re.I):
+        T["assignment_answered"] = "assignment" in row["rationale"].lower() and bool(re.search(r"\btest", row["rationale"], re.I))
     for c in proposed:
         if "estimated_cost_usd" not in c:
             continue
@@ -868,6 +876,15 @@ def report(results: dict, guide: str) -> tuple[str, dict]:
     S["zero_odd"] = odd
     if odd:
         L += table(["Case", "Detail"], odd) + [""]
+    nr = [(c, t) for c, t in T.items() if "not_ready" in t]
+    S["not_ready"] = [(c, t["not_ready"], bool(t["proposed"])) for c, t in nr]
+    L += [f"A second condition the records settle: \"Say how to revise the comparison or what to wait for if the edit is not ready\" ({len(nr)} cases). "
+          "The edit is not ready when an arm of the completed comparison still has a pending primary or secondary result at the cutoff.", ""]
+    L += table(["Case", "Edit not ready at the cutoff", "Test proposed"], [(c, a, b) for c, a, b in S["not_ready"]]) + [""]
+    aa = [(c, t["assignment_answered"], bool(t["proposed"])) for c, t in T.items() if "assignment_answered" in t]
+    S["assignment"] = aa
+    L += [f"\"Does the next test need a different assignment?\" ({len(aa)} cases). The check is on wording only: the rationale must mention both the assignment and a test.", ""]
+    L += table(["Case", "Rationale mentions the assignment and a test", "Test proposed"], aa) + [""]
     lists = {
         "asks, no proposal": [(c, t["ask_sentence"]) for c, t in T.items() if t["asks"] == "yes" and not t["proposed"]],
         "conditional ask, no proposal": [(c, t["ask_sentence"]) for c, t in T.items() if t["asks"] == "conditional" and not t["proposed"]],
@@ -990,6 +1007,8 @@ def main() -> int:
     print("numbers matching nothing (requested text):", len(S["list:none:True"]))
     print("control:", S["control"])
     print("zero-count condition:", dict(S["zero"]), S["zero_odd"])
+    print("edit-not-ready condition (case, not ready, proposed):", S["not_ready"])
+    print("different-assignment question (case, answered in words, proposed):", S["assignment"])
     print("test proposals:", S["tests_table"])
     print("creative recommendations:", S["recs"])
     print("statuses:", S["status"])

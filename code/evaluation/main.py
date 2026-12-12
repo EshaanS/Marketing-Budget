@@ -220,7 +220,20 @@ def evaluate(db: Db, req: dict, row: dict, trace: dict) -> dict:
     if re.search(r"A/B test of|recommend a test|propose (a|one) (test|follow-up)|design a (test|comparison)|A/B design|follow-up test", q, re.I) \
             and not re.search(r"only if", q) and not proposed:
         rs.append("the request asks for a test and none is proposed")
-    if re.search(r"\bnext test\b|\btest next\b|\brevis\w* the comparison\b", q, re.I) and not proposed:
+    unsettled = False  # is any arm of a completed comparison still waiting on its primary or secondary result?
+    for cid in sorted(done):
+        for r in db.q("select distinct delivery_id from ab_tests where comparison_id=? and reported_on<=?", cid, as_of):
+            o = db.latest("outcome_reports", "event", req["success_event"], r["delivery_id"], as_of)
+            s = db.latest("secondary_reports", "metric", req["secondary_metric"], r["delivery_id"], as_of)
+            unsettled |= not o or o["count"] is None or not s or s["numerator"] is None
+    only_if_not_ready = re.search(r"\brevis\w* the comparison\b[^.?!]*\bif the edit is not ready\b", q, re.I)
+    if re.search(r"\bnext test need\w* a different assignment\b", q, re.I):
+        if not proposed:
+            rs.append("the request asks about the next test and no test is proposed")
+        if not ("assignment" in row["rationale"].lower() and re.search(r"\btest", row["rationale"], re.I)):
+            rs.append("the request asks whether the next test needs a different assignment and the rationale does not say")
+    elif re.search(r"\bnext test\b|\btest next\b|\brevis\w* the comparison\b", q, re.I) and not proposed \
+            and (not only_if_not_ready or unsettled or not done):
         rs.append("the request asks about the next test or how to revise the comparison and no test is proposed")
     for c in proposed:
         if len(c["arms"]) < 2 or not c["varied"] or not c["held_fixed"] or not c.get("decision_rule"):
