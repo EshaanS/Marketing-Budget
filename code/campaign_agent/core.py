@@ -139,7 +139,12 @@ def _greedy(req, ok, cons):
         if g["effective_on"] <= req["as_of"]:
             groups[frozenset(g["ad_ids"])] = g["cap_usd"]
     used = dict.fromkeys(groups, 0.0)
-    for c in sorted(ok, key=lambda c: (-efficiency(c), c["secondary"]["rate"] or 0, c["ad_id"])):
+    def safer_first(c):
+        """Tie-break on the secondary rate: the lower rate under a "<=" limit, the higher rate under a ">=" limit."""
+        rate = c["secondary"]["rate"] or 0
+        return -rate if req["secondary_operator"] == ">=" else rate
+
+    for c in sorted(ok, key=lambda c: (-efficiency(c), safer_first(c), c["ad_id"])):
         room = {"budget left": left}
         if c["scope_cap"] is not None:
             room["scope cap left"] = c["scope_cap"] - scope_used.get(c["scope_id"], 0)

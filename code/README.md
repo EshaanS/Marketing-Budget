@@ -73,7 +73,7 @@ Result: 499 PASS, 1 REVIEW, 0 FAIL.
 `evaluation/audit.py` checks every ID and number, in `evaluation/audit.md`.
 
 - **Citations.** 5,310 evidence entries and 3,876 IDs in structured fields: none missing, outside the case, or dated after `as_of`.
-- **Numbers.** Of 5,277 dollar figures, rates, and counts in rationales, findings, and test proposals, 5,260 match a record value, a value recomputed from the records, or a code-written cell within 0.01. 17 match only weakly. None match nothing.
+- **Numbers.** Of 5,278 dollar figures, rates, and counts in rationales, findings, and test proposals, 5,261 match a record value, a value recomputed from the records, or a code-written cell within 0.01. 17 match only weakly. None match nothing.
 - **Control.** Each number is also shifted and matched again. A shifted figure still passes in 7% of dollar amounts, 13% of rates, and 15% of counts, which is the chance a wrong figure would slip through.
 - **Tests and recommendations.** All 20 priced tests state their cost and all 6 dated tests state their timing. All 206 creative recommendations cite a source in the evidence list.
 
@@ -91,6 +91,11 @@ The audit found three gaps. Each is fixed in code, and `output.csv` was regenera
 
 The evaluator fails a row that breaks either of the last two rules, and `audit.py` counts all three.
 
+Two later fixes came from a review of the finished output:
+
+- **Text must agree with money left over.** When the plan leaves money unallocated, `verify.check_text` sends back a draft that says the budget is already committed, spent or used up, or that none is left. Saying that a test has no approved budget of its own is allowed. Run over all 500 cached drafts, the rule flagged one case: case_82, whose test text said "The current $125 is already committed to the rollout" with $15 unallocated. One billed retry ($0.0249) fixed it and is in `evaluation/usage_report.md`. The evaluator and `audit.py` do not repeat this check.
+- **Tie-break under a ">=" limit.** Two fundable ads with equal efficiency are ordered by the secondary rate: the lower rate first under "<=", and now the higher rate first under ">=". No two fundable ads tie in any of the 500 requests, so no plan changed.
+
 ## Nondeterminism and the cache
 
 - **Deterministic:** everything except the two model calls. Given the same model outputs, the CSV is byte-identical.
@@ -104,7 +109,7 @@ The evaluator fails a row that breaks either of the last two rules, and `audit.p
 
 ## Cost
 
-The run behind the submitted CSV made 1,063 calls to `claude-sonnet-5-5` and cost $15.99, or $0.032 per request: 500 reads, 36 read retries, 500 writes, 27 write retries. Token counts are in `evaluation/usage_report.md`. Development spend outside that run was about $0.85.
+The run behind the submitted CSV made 1,064 calls to `claude-sonnet-5-5` and cost $16.01, or $0.032 per request: 500 reads, 36 read retries, 500 writes, 28 write retries. Token counts are in `evaluation/usage_report.md`. Development spend outside that run was about $4.19: $3.34 measured for the two fresh runs and the Opus re-read described above, and about $0.85 for the pilot, schema probes, superseded retries and an earlier 10-quote re-read, part of which is an estimate.
 
 ## Known limits
 
@@ -112,5 +117,6 @@ The run behind the submitted CSV made 1,063 calls to `claude-sonnet-5-5` and cos
 - **On-image reading rests on the model.** Placement clearances and 118 quoted strings in creative recommendations come from the model's reading of images and video frames. No record holds that text, so the checks confirm that a reading was made and followed, not that it is right.
 - **Re-read of all 118 quotes.** `evaluation/reread_quotes.py` sent each creative to `claude-opus-5-5`, which transcribed the visible text without seeing the quote; code then compared (report in `evaluation/reread_quotes.md`; 58 calls, $1.29). 117 quotes are in the transcript word for word and one is not. 'Switchers' in case_533 was found at the time the recommendation names, not the time in the agent's note. Placement clearances were not re-read.
 - **One known misread.** In case_315 a recommendation quotes a caption as 'Being along'; the frame reads "Being a long", and the re-read confirms it. The allocation is unaffected.
+- **A read retry is accepted as it comes.** The agent does not compare the second reading with the first, as it does for the write retry. In the submitted run, 0 of 36 read retries had more validation problems than the first read: 35 cleared them all and case_459 kept the same two.
 - **Two output forms have no sample to confirm them:** the `projected` status with `historical_value`, and the test proposals for next-test requests.
 - **Video audio is not used,** and video is sampled as six to eight frames, so text shown between frames can be missed.

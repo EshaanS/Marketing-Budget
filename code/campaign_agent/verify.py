@@ -34,6 +34,44 @@ def _edit_ready(facts: dict) -> bool:
     """The tested edit is ready when every arm of the completed comparison has settled results at the cutoff."""
     rows = [x for c in facts["comparisons_computed"] for a in c["arms"] for x in a["deliveries"]]
     return bool(rows) and all(x["primary_status"] == "confirmed" and x["secondary_status"] == "confirmed" for x in rows)
+# Wording that says the whole budget is gone. Checked only when the plan leaves money unallocated.
+_BUDGET = r"\b(?:budget|money|funds)\b|\ball of it\b|\bevery dollar\b|\b(?:whole|full|entire|total) amount\b"
+_IS_SPENT = re.compile(r"\s*(?:\w+\s+){0,2}?(?:is|are|was|were|has been|have been)\s+(?:(?:already|now|fully|all|entirely|completely)\s+)*"
+                       r"(?:committed|spent|allocated|used up|exhausted|gone)\b", re.I)
+_NONE_LEFT = re.compile(r"(?:\b(?:no (?:money|budget|funds|dollars?)|nothing|none(?: of (?:it|the (?:budget|money)))?)|\$0(?:\.00)?) "
+                        r"(?:is |are |was |will be )?(?:left|remain\w*|unallocated|unspent)\b(?: over\b)?|\bleaves? nothing\b", re.I)
+_OF_SOMETHING_ELSE = re.compile(r"\s*(?:under|within|in|on|for|of|at|to)\b", re.I)  # "nothing is left under the cap", "... for the test"
+_NOT_THE_BUDGET = re.compile(r"\b(?:not|never|cap|limit|ceiling)\b|n't\b", re.I)
+
+
+def _strings(o):
+    if isinstance(o, str):
+        yield o
+    elif isinstance(o, dict):
+        for v in o.values():
+            yield from _strings(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from _strings(v)
+
+
+def says_budget_is_spent(t: dict, budget: float) -> list[str]:
+    """Sentences in the written text that say the budget is already committed, fully spent, used up, or that none is left.
+    A sentence saying that a test lacks its own approved budget is not one of these."""
+    subject = re.compile(_BUDGET + rf"|\$\s?{re.escape(f'{budget:g}')}(?:\.00)?(?![\d.,]*\d)", re.I)
+    out = []
+    for text in _strings(t):
+        for sentence in re.split(r"(?<=[.!?])\s+", text):
+            hit = any(not _OF_SOMETHING_ELSE.match(sentence[m.end():]) for m in _NONE_LEFT.finditer(sentence))
+            for m in subject.finditer(sentence):
+                clause = re.split(r"[,;:(]", sentence[m.end():])[0]
+                v = _IS_SPENT.match(clause)
+                hit = hit or bool(v and not _NOT_THE_BUDGET.search(clause[:v.end()]))
+            if hit and sentence.strip() not in out:
+                out.append(sentence.strip())
+    return out
+
+
 _TIME = re.compile(r"\b\d{1,2}:\d{2}(?:\.\d+)?")
 _DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{1,2}(?:, \d{4})?\b")
 
@@ -102,6 +140,15 @@ def check_text(req: dict, d: dict, facts: dict, body: str, t: dict) -> list[str]
         out.append("the request asks about the next test or how to revise the comparison, so add one comparison with status "
                    "proposed: one change, both arms named, what is held fixed, and a decision rule. If today's result already "
                    "answers the question, keep that answer and propose the test that would confirm it or settle what is still open")
+    left = facts["decision"]["unallocated_usd"]
+    if left > 0:
+        # The plan is fixed by code; the text around it must not say the money is gone when some is unallocated.
+        wrong = says_budget_is_spent(t, req["budget_usd"])
+        if wrong:
+            out.append(f"the plan leaves {_money(left)} of the {_money(req['budget_usd'])} budget unallocated, but the text says the "
+                       "budget is already committed, spent or used up: " + " / ".join(f'"{w}"' for w in wrong) + ". Rewrite it to "
+                       "agree with the plan: state the amount that is unallocated and what holds it back. Saying that a test has no "
+                       "approved budget of its own is fine")
     known = {a["ad_id"] for a in d["ads"]}
     for r in t["creative_recommendations"]:
         if r["ad_variant_id"] and r["ad_variant_id"] not in known:
