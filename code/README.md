@@ -96,6 +96,11 @@ The evaluator fails a row that breaks either of the last two rules, and `audit.p
 - **Deterministic:** everything except the two model calls. Given the same model outputs, the CSV is byte-identical.
 - **Not deterministic:** the model calls. A fresh run words the text differently, and an allocation changes only if a constraint is read differently.
 - **Cache:** every model response is stored in `code/.cache`, keyed by a hash of the full request, so a rerun on the same machine is free and repeats the CSV exactly. The cache is excluded from `code.zip`, as the packaging rules require, so a run from the archive is a fresh, billed run. The model outputs behind the submitted CSV are in `evaluation/traces/`.
+- **Measured:** `evaluation/repeat_runs.py` picked 30 cases with a fixed seed and ran each fresh twice, with no stored responses (report in `evaluation/repeat_runs.md`; 130 calls, $2.05).
+  - All 30 allocations and all 30 `decision_metrics_json` cells matched the submitted CSV in both runs, and matched each other.
+  - The wording differed: `rationale` and `evidence_refs_json` in all 30 cases, recommendations in 12 to 14, comparisons in 14 to 16.
+  - The evaluator gave 30 PASS on one run and 29 PASS, 1 REVIEW on the other. In case_352 the agent's verifier rejected a shared-cap reading whose quote did not contain the amount; the allocation was unchanged.
+  - Thirty matching cases do not rule out a changed allocation elsewhere: the true rate could still be as high as about one case in ten.
 
 ## Cost
 
@@ -104,7 +109,8 @@ The run behind the submitted CSV made 1,063 calls to `claude-sonnet-5-5` and cos
 ## Known limits
 
 - **case_459 is REVIEW.** The agent's verifier rejected a clearance for ad_25 because it quoted ad_24's limit note. The allocation does not depend on it: ad_24 is the cheapest ad in the only eligible scope and takes the full $110 cap.
-- **On-image reading rests on the model.** Placement clearances and 118 quoted strings in creative recommendations come from the model's reading of images and video frames. No record holds that text, so the checks confirm that a reading was made and followed, not that it is right. A blind re-read of 10 of the 118 with a fresh model call matched all 10.
-- **One known misread.** In case_315 a recommendation quotes a caption as 'Being along'; the frame reads "Being a long". The allocation is unaffected.
+- **On-image reading rests on the model.** Placement clearances and 118 quoted strings in creative recommendations come from the model's reading of images and video frames. No record holds that text, so the checks confirm that a reading was made and followed, not that it is right.
+- **Re-read of all 118 quotes.** `evaluation/reread_quotes.py` sent each creative to `claude-opus-5-5`, which transcribed the visible text without seeing the quote; code then compared (report in `evaluation/reread_quotes.md`; 58 calls, $1.29). 117 quotes are in the transcript word for word and one is not. 'Switchers' in case_533 was found at the time the recommendation names, not the time in the agent's note. Placement clearances were not re-read.
+- **One known misread.** In case_315 a recommendation quotes a caption as 'Being along'; the frame reads "Being a long", and the re-read confirms it. The allocation is unaffected.
 - **Two output forms have no sample to confirm them:** the `projected` status with `historical_value`, and the test proposals for next-test requests.
 - **Video audio is not used,** and video is sampled as six to eight frames, so text shown between frames can be missed.
