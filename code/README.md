@@ -4,7 +4,7 @@ For each request in `dataset/marketing_requests.csv`, the agent decides which ad
 
 ## Reproduce
 
-Python 3.11 or later (developed and tested on 3.14.5). Put this folder at `code/` in the challenge repository, next to `dataset/`, and run from the repository root.
+Tested on Python 3.14.5. Put this folder at `code/` in the challenge repository, next to `dataset/`, and run from the repository root.
 
 ```bash
 python -m venv .venv
