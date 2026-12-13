@@ -17,6 +17,15 @@ _client = None
 _lock = threading.Lock()
 
 
+def require_priced_model() -> None:
+    """Stops before any call when CAMPAIGN_MODEL names a model with no entry in PRICES. The prompts, the cost
+    accounting and the usage report were built and tested for the models listed there, and for no other."""
+    if MODEL not in PRICES:
+        raise SystemExit(f"CAMPAIGN_MODEL is set to {MODEL!r}, which is not supported. Supported: {', '.join(sorted(PRICES))}. "
+                         "Unset CAMPAIGN_MODEL to use the default. To run another model, first add its prices to PRICES "
+                         "in code/campaign_agent/llm.py and code/evaluation/main.py.")
+
+
 def client() -> anthropic.Anthropic:
     """Reads ANTHROPIC_API_KEY from the environment, which the package fills from a local .env file when the
     variable is not already set. The key is never written to disk or logged."""
@@ -34,6 +43,7 @@ def cost(u: dict) -> float:
 
 
 def call(system: str, content: list, schema: dict, effort: str) -> tuple[dict, dict]:
+    require_priced_model()
     params = dict(
         model=MODEL, max_tokens=16000,
         system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],

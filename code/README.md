@@ -11,14 +11,16 @@ python -m venv .venv
 .venv/Scripts/python -m pip install -r code/requirements.txt     # macOS/Linux: .venv/bin/python
 ```
 
-Set these in the environment or in a `.env` file at the repository root. The environment wins.
+Copy the template `code/.env.example` to `.env` at the repository root and put your key in it, or set the same variables in the environment. The environment wins.
 
 ```text
 # required for model calls
 ANTHROPIC_API_KEY=...
-# optional; this is the default and the model used for the submitted run
+# leave as is, or leave out: claude-sonnet-5-5 is the default and the only supported model
 CAMPAIGN_MODEL=claude-sonnet-5-5
 ```
+
+`CAMPAIGN_MODEL` is not a free choice. The prompts, results, and cost accounting were tested with `claude-sonnet-5-5` only, and the run stops at startup, before any call, if the variable names a model with no price in `campaign_agent/llm.py`.
 
 One command reproduces `output.csv`:
 
@@ -73,7 +75,7 @@ Result: 499 PASS, 1 REVIEW, 0 FAIL.
 `evaluation/audit.py` checks every ID and number, in `evaluation/audit.md`.
 
 - **Citations.** 5,310 evidence entries and 3,876 IDs in structured fields: none missing, outside the case, or dated after `as_of`.
-- **Numbers.** Of 5,278 dollar figures, rates, and counts in rationales, findings, and test proposals, 5,261 match a record value, a value recomputed from the records, or a code-written cell within 0.01. 17 match only weakly. None match nothing.
+- **Numbers.** Of 5,278 dollar figures, rates, and counts in rationales, findings, and test proposals, 5,261 match a record value, a value recomputed from the records, or a code-written cell within 0.01. Of the other 17, 7 are figures the agent read from an image or video frame, which no record holds, and 10 are weak matches: 9 equal a sum or difference of two record values and 1 a ratio. None match nothing.
 - **Control.** Each number is also shifted and matched again. A shifted figure still passes in 7% of dollar amounts, 13% of rates, and 15% of counts, which is the chance a wrong figure would slip through.
 - **Tests and recommendations.** All 20 priced tests state their cost and all 6 dated tests state their timing. All 206 creative recommendations cite a source in the evidence list.
 
@@ -104,7 +106,7 @@ Two later fixes came from a review of the finished output:
 - **Measured:** `evaluation/repeat_runs.py` picked 30 cases with a fixed seed and ran each fresh twice, with no stored responses (report in `evaluation/repeat_runs.md`; 130 calls, $2.05).
   - All 30 allocations and all 30 `decision_metrics_json` cells matched the submitted CSV in both runs, and matched each other.
   - The wording differed: `rationale` and `evidence_refs_json` in all 30 cases, recommendations in 12 to 14, comparisons in 14 to 16.
-  - The evaluator gave 30 PASS on one run and 29 PASS, 1 REVIEW on the other. In case_352 the agent's verifier rejected a shared-cap reading whose quote did not contain the amount; the allocation was unchanged.
+  - Evaluator verdicts, listed in `evaluation/repeat_runs.md`: 30 PASS on run 1, and 29 PASS, 1 REVIEW on run 2. In case_352 the agent's verifier rejected a shared-cap reading whose quote did not contain the amount; the allocation was unchanged.
   - Thirty matching cases do not rule out a changed allocation elsewhere: the true rate could still be as high as about one case in ten.
 
 ## Cost

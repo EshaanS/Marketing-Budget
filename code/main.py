@@ -20,6 +20,7 @@ COLUMNS = ["case_id", "allocations_json", "unallocated_budget_usd", "decision_me
 
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
+    llm.require_priced_model()  # stop here, before any call, if CAMPAIGN_MODEL names a model this code cannot price
     p = argparse.ArgumentParser()
     p.add_argument("--requests", type=Path, default=data.DATASET / "marketing_requests.csv")
     p.add_argument("--out", type=Path, default=data.ROOT / "output.csv")

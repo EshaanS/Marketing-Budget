@@ -277,6 +277,9 @@ def usage_report(traces: list[dict]) -> str:
             per[u["model"]].update({"calls": 1, **{k: u[k] for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")}})
     n, lines, tot_tok, tot_cost = len(traces), [], 0, 0.0
     for model, c in per.items():
+        if model not in PRICES:
+            raise SystemExit(f"The traces contain calls to {model!r}, which has no price here. Priced: {', '.join(sorted(PRICES))}. "
+                             "Add the model to PRICES in code/evaluation/main.py to report its cost.")
         i, o, r, w = PRICES[model]
         usd = (c["input_tokens"] * i + c["output_tokens"] * o + c["cache_read_input_tokens"] * r + c["cache_creation_input_tokens"] * w) / 1e6
         inp = c["input_tokens"] + c["cache_read_input_tokens"] + c["cache_creation_input_tokens"]

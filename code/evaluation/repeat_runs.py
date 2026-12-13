@@ -8,13 +8,15 @@ return an earlier answer. The agent's own cache (code/.cache), output.csv and ev
 written. The agent code is used as it is; only the folder its responses are stored in is redirected.
 
 Writes run_N/output.csv, run_N/traces/ and run_N/responses/ under --out-dir, and repeat_runs.md next to this
-file. --compare-only rebuilds the report from run folders that already exist, with no calls."""
+file. Each run is also scored with the evaluator (no model calls), which writes run_N/evaluation.md; the report
+lists those verdicts. --compare-only rebuilds the report from run folders that already exist, with no calls."""
 from __future__ import annotations
 
 import argparse
 import csv
 import json
 import random
+import subprocess
 import sys
 import threading
 import time
@@ -112,6 +114,24 @@ def run_stats(traces: Path, ids: list) -> dict:
             "seconds": meta.get("seconds")}
 
 
+def verdicts(evaluation: Path, ids: list) -> dict:
+    """Verdict rows of an evaluator report for the given cases: {case_id: (verdict, allocation, note)}."""
+    out = {}
+    if evaluation.exists():
+        for line in evaluation.read_text(encoding="utf-8").splitlines():
+            cells = [c.strip() for c in line.split(" | ")]
+            if line.startswith("| case_") and len(cells) >= 4 and cells[0].lstrip("| ") in ids:
+                out[cells[0].lstrip("| ")] = (cells[1], cells[2], cells[3])
+    return out
+
+
+def score(folder: Path) -> None:
+    """Run the evaluator on a fresh run's own CSV and traces. It reads records and text only; no model calls."""
+    if (folder / "output.csv").exists() and not (folder / "evaluation.md").exists():
+        subprocess.run([sys.executable, str(HERE / "main.py"), "--partial", "--output", str(folder / "output.csv"),
+                        "--traces", str(folder / "traces"), "--report-dir", str(folder)], check=False, stdout=subprocess.DEVNULL)
+
+
 def constraint_diff(a: Path, b: Path) -> list:
     """Which parts of the reading (the typed constraints the allocator used) differ between two traces."""
     def used(p):
@@ -121,7 +141,7 @@ def constraint_diff(a: Path, b: Path) -> list:
     return [k for k in sorted(set(x) | set(y)) if json.dumps(x.get(k), sort_keys=True) != json.dumps(y.get(k), sort_keys=True)]
 
 
-def report(ids: list, seed: int, sources: dict, trace_dirs: dict, stats: dict) -> str:
+def report(ids: list, seed: int, sources: dict, trace_dirs: dict, stats: dict, scored: dict) -> str:
     names = list(sources)
     pairs = [(a, b) for i, a in enumerate(names) for b in names[i + 1:]]
     have = [c for c in ids if all(c in sources[n] for n in names)]
@@ -160,6 +180,18 @@ def report(ids: list, seed: int, sources: dict, trace_dirs: dict, stats: dict) -
             out.append("")
     else:
         out += ["No case differs in any comparison.", ""]
+    out += ["## Evaluator verdicts", "",
+            "Each fresh run was scored by `evaluation/main.py` on its own CSV and traces. The submitted row is the same cases in "
+            "`evaluation/evaluation.md`.", "", "| Run | Cases scored | PASS | REVIEW | FAIL |", "|---|---|---|---|---|"]
+    for n, v in scored.items():
+        out.append(f"| {n} | {len(v)} | " + " | ".join(str(sum(x[0] == k for x in v.values())) for k in ("PASS", "REVIEW", "FAIL")) + " |")
+    out.append("")
+    for n, v in scored.items():
+        for c in sorted((c for c in v if v[c][0] != "PASS"), key=num_key):
+            note = v[c][2].replace("|", "\\|")
+            out.append(f"- **{n}, {c}: {v[c][0]}.** Allocation: {v[c][1]}. Note: {note[:400]}")
+    if any(x[0] != "PASS" for v in scored.values() for x in v.values()):
+        out.append("")
     out += ["## Other columns", "", "Number of the compared cases in which the column is byte-identical.", "",
             "| Column | " + " | ".join(f"{a} vs {b}" for a, b in pairs) + " |", "|---|" + "---|" * len(pairs)]
     for col in COLUMNS[1:]:
@@ -181,6 +213,7 @@ def main() -> int:
     ap.add_argument("--max-usd", type=float, default=2.5, help="stop starting new cases once this much has been spent")
     ap.add_argument("--submitted", type=Path, default=ROOT / "output.csv")
     ap.add_argument("--submitted-traces", type=Path, default=HERE / "traces")
+    ap.add_argument("--submitted-evaluation", type=Path, default=HERE / "evaluation.md")
     ap.add_argument("--report", type=Path, default=HERE / "repeat_runs.md")
     ap.add_argument("--compare-only", action="store_true")
     a = ap.parse_args()
@@ -201,7 +234,11 @@ def main() -> int:
     sources = {"submitted": read_rows(a.submitted)} | {n: read_rows(f / "output.csv") for n, f in folders.items() if (f / "output.csv").exists()}
     trace_dirs = {"submitted": a.submitted_traces} | {n: f / "traces" for n, f in folders.items()}
     stats = {n: run_stats(trace_dirs[n], ids) for n in sources}
-    a.report.write_text(report(ids, a.seed, sources, trace_dirs, stats), encoding="utf-8", newline="\n")
+    for n, f in folders.items():
+        if n in sources:
+            score(f)
+    scored = {"submitted": verdicts(a.submitted_evaluation, ids)} | {n: verdicts(f / "evaluation.md", ids) for n, f in folders.items() if n in sources}
+    a.report.write_text(report(ids, a.seed, sources, trace_dirs, stats, scored), encoding="utf-8", newline="\n")
     print("wrote", a.report)
     return 0
 
